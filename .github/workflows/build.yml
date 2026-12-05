@@ -36,15 +36,14 @@ jobs:
               s = s.replace(old, new, 1)
               p.write_text(s)
               print("Successfully added callMain export.")
-          else
+          else:
               raise SystemExit(
                   "Unexpected upstream build configuration. "
                   "Stopping safely."
               )
-          P
+          PY
       - name: Build Docker image
         run: docker build -t ngspice-wasm upstream
-
       - name: Compile ngspice to WebAssembly
         shell: bash
         run: |
