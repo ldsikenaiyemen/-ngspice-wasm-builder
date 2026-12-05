@@ -1,59 +1,47 @@
 name: Build ngspice WASM
-
 on:
   workflow_dispatch:
   push:
     branches: [ main ]
-
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-
     steps:
       - name: Checkout builder
         uses: actions/checkout@v4
-
       - name: Checkout upstream build recipe
         uses: actions/checkout@v4
         with:
           repository: aminemahd13/ngspice-wasm
           ref: main
           path: upstream
-
       - name: Verify and adapt Emscripten exports
         shell: bash
         run: |
           set -euo pipefail
-
           test -f upstream/Dockerfile
           test -f upstream/build.sh
-
           python3 - <<'PY'
           from pathlib import Path
-
           p = Path("upstream/build.sh")
           s = p.read_text()
-
           old = '-sEXPORTED_RUNTIME_METHODS=["FS"]'
           new = '-sEXPORTED_RUNTIME_METHODS=["FS","callMain"]'
-
           if new in s:
               print("callMain is already exported.")
           elif old in s:
               s = s.replace(old, new, 1)
               p.write_text(s)
               print("Successfully added callMain export.")
-          else:
+          else
               raise SystemExit(
                   "Unexpected upstream build configuration. "
                   "Stopping safely."
               )
-          PY
-
+          P
       - name: Build Docker image
         run: docker build -t ngspice-wasm upstream
 
@@ -61,19 +49,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           docker run --rm \
             -v "$GITHUB_WORKSPACE/upstream:/mnt" \
             ngspice-wasm /mnt/build.sh
-
           test -s upstream/build/spice.js
           test -s upstream/build/spice.wasm
-
           mkdir -p artifacts
-
           cp upstream/build/spice.js artifacts/
           cp upstream/build/spice.wasm artifacts/
-
           {
             echo "Build date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "Source: https://github.com/aminemahd13/ngspice-wasm"
@@ -83,10 +66,8 @@ jobs:
             echo "callMain text check: $(grep -q 'callMain' artifacts/spice.js && echo PRESENT || echo NOT_FOUND)"
             echo "FS text check: $(grep -q 'FS' artifacts/spice.js && echo PRESENT || echo NOT_FOUND)"
           } > artifacts/BUILD-INFO.txt
-
           grep -q 'callMain' artifacts/spice.js
           grep -q 'FS' artifacts/spice.js
-
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
