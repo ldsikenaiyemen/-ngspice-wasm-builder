@@ -1,0 +1,92 @@
+name: Build ngspice WASM
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout builder
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream build recipe
+        uses: actions/checkout@v4
+        with:
+          repository: aminemahd13/ngspice-wasm
+          ref: main
+          path: upstream
+
+      - name: Verify and adapt Emscripten exports
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f upstream/Dockerfile
+          test -f upstream/build.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("upstream/build.sh")
+          s = p.read_text()
+          candidates = [
+              ('EXTRA_EXPORTED_RUNTIME_METHODS=["FS"]',
+               'EXTRA_EXPORTED_RUNTIME_METHODS=["FS","callMain"]'),
+              ("EXTRA_EXPORTED_RUNTIME_METHODS='[\"FS\"]'",
+               "EXTRA_EXPORTED_RUNTIME_METHODS='[\"FS\",\"callMain\"]'"),
+          ]
+          changed = False
+          for old, new in candidates:
+              if old in s:
+                  s = s.replace(old, new, 1)
+                  changed = True
+                  break
+          if not changed:
+              if "callMain" not in s:
+                  raise SystemExit(
+                      "Could not safely locate the expected Emscripten export flag. "
+                      "Upstream build script changed; stopping instead of producing "
+                      "an unverified engine."
+                  )
+          p.write_text(s)
+          print("Build script checked; callMain export present or safely added.")
+          PY
+
+      - name: Build Docker image
+        run: docker build -t ngspice-wasm upstream
+
+      - name: Compile ngspice to WebAssembly
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/upstream:/mnt" \
+            ngspice-wasm /mnt/build.sh
+          test -s upstream/build/spice.js
+          test -s upstream/build/spice.wasm
+          mkdir -p artifacts
+          cp upstream/build/spice.js artifacts/
+          cp upstream/build/spice.wasm artifacts/
+          {
+            echo "Build date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Source: https://github.com/aminemahd13/ngspice-wasm"
+            echo "Upstream revision: $(git -C upstream rev-parse HEAD)"
+            echo "spice.js bytes: $(wc -c < artifacts/spice.js)"
+            echo "spice.wasm bytes: $(wc -c < artifacts/spice.wasm)"
+            echo "callMain text check: $(grep -q 'callMain' artifacts/spice.js && echo PRESENT || echo NOT_FOUND)"
+            echo "FS text check: $(grep -q 'FS' artifacts/spice.js && echo PRESENT || echo NOT_FOUND)"
+          } > artifacts/BUILD-INFO.txt
+          grep -q 'callMain' artifacts/spice.js
+          grep -q 'FS' artifacts/spice.js
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ngspice-wasm-artifacts
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
